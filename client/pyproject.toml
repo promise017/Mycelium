@@ -1,0 +1,40 @@
+[project]
+name = "ppagent"
+version = "0.1.0"
+description = "ProductivePeek Windows monitoring agent."
+# Pinned to the 3.12 line on purpose: pywin32, pynput and PyInstaller are the
+# slowest parts of the ecosystem to support a new Python release, and this
+# package gets frozen into an exe that ships to machines we can't easily fix.
+requires-python = ">=3.12,<3.13"
+
+dependencies = [
+    "ppcommon",
+    "pywin32>=306; sys_platform == 'win32'",
+    "psutil>=6.0",
+    "mss>=9.0.2",
+    "pillow>=11.0",
+    "httpx>=0.27",
+    "pydantic>=2.9",
+    "pystray>=0.19.5",
+    "structlog>=24.4",
+]
+
+[project.scripts]
+ppagent = "ppagent.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.6",
+    "pyinstaller>=6.10",
+]
+
+[tool.uv.sources]
+ppcommon = { path = "../ppcommon", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ppagent"]
