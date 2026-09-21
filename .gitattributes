@@ -1,0 +1,20 @@
+# One line-ending convention everywhere, stored and checked out.
+#
+# The agent is built on Windows and the server runs in a Linux container.
+# Without this the same file flips between LF and CRLF as it crosses between
+# them, and diffs fill up with whitespace-only churn that hides real changes.
+* text=auto eol=lf
+
+# Windows shells are the exception: .bat in particular mis-parses LF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Never transformed. Screenshots and the local SQLite buffer are the agent's
+# own output, and a frozen exe is a build artefact.
+*.png  binary
+*.jpg  binary
+*.webp binary
+*.ico  binary
+*.db   binary
+*.exe  binary
