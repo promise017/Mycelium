@@ -275,7 +275,10 @@ export function demoRequest(path, method = 'GET') {
   if (pathname === '/app-categories') {
     return toolsUsed.map(([app_name, , category]) => ({ app_name, category }));
   }
-  if (pathname === '/app-categories/discovered') return summarize(intervals).apps;
+  if (pathname === '/app-categories/discovered') {
+    const recent = new Map(summarize(filteredIntervals(searchParams, reportDayOf(searchParams))).apps.map(app => [app.app_name, app]));
+    return summarize(intervals).apps.map(app => recent.get(app.app_name) || { ...app, active_seconds: 0, idle_seconds: 0 });
+  }
   if (pathname === '/screenshots/segments') return [];
 
   const [, group, employeeId, subRoute] = pathname.match(/^\/(reports\/employees|employees)\/([^/]+)(?:\/([^/]+))?$/) || [];

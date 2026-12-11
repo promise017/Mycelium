@@ -1,10 +1,13 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ppserver.database import get_db
 from ppserver.dependencies import get_current_admin
 from ppserver.app_classification import is_utility_app
+from ppserver.activity_period import day_bounds
 from ppserver.models import Admin, AppCategory, ActivityInterval, Device
 from ppserver.schemas import (
     AppCategoryCreate, AppCategoryUpdate, AppCategoryResponse,
@@ -19,16 +22,29 @@ router = APIRouter(
 @router.get("/discovered")
 async def list_discovered_apps(
     admin: Admin = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    timezone_name: str = "UTC",
 ):
-    active_seconds = func.coalesce(
-        func.sum(ActivityInterval.active_seconds), 0
-    ).label("active_seconds")
+    active_sum = func.sum(ActivityInterval.active_seconds)
+    idle_sum = func.sum(ActivityInterval.idle_seconds)
+    if date_from is not None or date_to is not None:
+        if date_from is None or date_to is None or date_to < date_from:
+            raise HTTPException(status_code=422, detail="Supply an ordered date range")
+        start, _ = day_bounds(date_from, timezone_name)
+        _, end = day_bounds(date_to, timezone_name)
+        in_period = and_(ActivityInterval.started_at >= start, ActivityInterval.started_at < end)
+        active_sum = active_sum.filter(in_period)
+        idle_sum = idle_sum.filter(in_period)
+
+    active_seconds = func.coalesce(active_sum, 0).label("active_seconds")
 
     result = await db.execute(
         select(
             ActivityInterval.app_name,
             active_seconds,
+            func.coalesce(idle_sum, 0).label("idle_seconds"),
             AppCategory.category,
         )
         .join(Device, Device.device_id == ActivityInterval.device_id)

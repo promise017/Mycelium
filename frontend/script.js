@@ -4,7 +4,7 @@ const demoMode = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.ho
 let demoModule;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const titles = { overview: 'Overview', activity: 'Live activity', people: 'Employees', person: 'Employee activity', reports: 'Reports', categories: 'App categories' };
+const titles = { overview: 'Overview', activity: 'Live activity', people: 'Employees', person: 'Employee activity', reports: 'Reports', categories: 'App Categories' };
 const activityTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const dayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: activityTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const dateLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', dateStyle: 'medium' });
@@ -52,7 +52,7 @@ function routeFromHash() {
   return { page: page === 'person' && !employee ? 'people' : page, employee, period: validPeriod(period) ? period : 'today' };
 }
 const initialRoute = routeFromHash();
-const state = { token: sessionStorage.getItem('admin_token'), page: initialRoute.page, devices: [], people: [], peopleActivity: [], selectedEmployee: initialRoute.page === 'person' ? initialRoute.employee : null, employeeDetail: null, employeeMessages: [], employeeActivityLogs: [], screenshotSegments: [], screenshotPlaybackUrl: null, screenshotPlaybackSegment: null, categories: [], discoveredApps: [], report: null, reportRange: null, reportChoice: 'last7', reportWeek: null, reportTab: 'activity', reportCustom: null, showAllApps: false, timer: null, toastTimer: null };
+const state = { token: sessionStorage.getItem('admin_token'), page: initialRoute.page, devices: [], people: [], peopleActivity: [], selectedEmployee: initialRoute.page === 'person' ? initialRoute.employee : null, employeeDetail: null, employeeMessages: [], employeeActivityLogs: [], screenshotSegments: [], screenshotPlaybackUrl: null, screenshotPlaybackSegment: null, categories: [], discoveredApps: [], categoryFilter: 'all', categoryRules: null, report: null, reportRange: null, reportChoice: 'last7', reportWeek: null, reportTab: 'activity', reportCustom: null, timer: null, toastTimer: null };
 const logsPerPage = 100;
 state.liveEmployee = initialRoute.page === 'activity' ? initialRoute.employee : null;
 state.liveSelection = null;
@@ -196,8 +196,8 @@ function updateRoute(page) {
 }
 function navigate(page, updateUrl = true) {
   state.page = page;
-  $('#app').classList.toggle('overview-shell', ['overview', 'activity', 'people', 'reports'].includes(page));
-  $('#overview-range-control').classList.toggle('hidden', !['overview', 'people'].includes(page));
+  $('#app').classList.toggle('overview-shell', ['overview', 'activity', 'people', 'reports', 'categories'].includes(page));
+  $('#overview-range-control').classList.toggle('hidden', !['overview', 'people', 'categories'].includes(page));
   $('#report-range-control').classList.toggle('hidden', page !== 'reports');
   $('#workspace-current').textContent = titles[page];
   if (updateUrl) updateRoute(page);
@@ -299,7 +299,9 @@ async function loadPage(showMessage) {
       ]);
       data = { reportRange, report, reportComparison: comparison };
     } else if (page === 'categories') {
-      const [categories, discoveredApps] = await Promise.all([api('/app-categories'), api('/app-categories/discovered')]);
+      const to = todayKey();
+      const query = reportQuery({ from: shiftDay(to, 1 - state.overviewDays), to });
+      const [categories, discoveredApps] = await Promise.all([api('/app-categories'), api(`/app-categories/discovered?${query}`)]);
       data = { categories, discoveredApps };
     }
     if (request !== pageLoadId) return;
@@ -451,6 +453,9 @@ const overviewIcons = {
   filter: '<path d="M3 4h18l-7 9v6l-4 2v-8z"/>',
   trend: '<path d="m3 17 7-7 4 4 7-8m-6 0h6v6"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/>',
+  plus: '<path d="M12 4v16M4 12h16"/>',
+  tag: '<path d="M20 3h-7L3 13l8 8L21 11V4a1 1 0 0 0-1-1zM16.5 7.5h.01"/>',
+  arrow: '<path d="m9 6 6 6-6 6"/>',
 };
 
 function overviewIcon(name) {
@@ -464,7 +469,7 @@ function selectOverviewPeriod(value) {
   if (![7, 30].includes(days) || days === state.overviewDays) return;
   state.overviewDays = days;
   $('#overview-range').value = String(days);
-  if (['overview', 'people'].includes(state.page)) loadPage(false);
+  if (['overview', 'people', 'categories'].includes(state.page)) loadPage(false);
 }
 
 function overviewTeam() {
@@ -493,8 +498,8 @@ const trackedSeconds = row => Number(row?.active_seconds || 0) + Number(row?.idl
 const activityRate = row => trackedSeconds(row) ? Math.round(Number(row.active_seconds) / trackedSeconds(row) * 100) : null;
 const formatOverviewTime = seconds => seconds > 0 && seconds < 360 ? duration(seconds) : `${overviewHours.format(seconds / 3600)} h`;
 
-function overviewMetric(title, value, icon, tone, { page, change, description } = {}) {
-  const badge = change ? `<span class="badge badge-sm badge-soft ${change > 0 ? 'badge-success' : 'badge-error'}" title="Compared with yesterday">${change > 0 ? '↑ +' : '↓ '}${change} pp</span>` : '';
+function overviewMetric(title, value, icon, tone, { page, change, description, changeUnit = 'pp', comparison = 'Compared with yesterday' } = {}) {
+  const badge = change ? `<span class="badge badge-sm badge-soft ${change > 0 ? 'badge-success' : 'badge-error'}" title="${esc(comparison)}">${change > 0 ? '↑ +' : '↓ '}${change}${changeUnit === '%' ? '%' : ' pp'}</span>` : '';
   return `<div class="card card-border overview-metric"${description ? ` title="${esc(description)}"` : ''}>
     <div class="stat">
       <div class="stat-figure overview-metric-icon overview-tone-${tone}">${overviewIcon(icon)}</div>
@@ -847,11 +852,6 @@ function dailyActivityChart(rows=[]) {
   return `<div class="daily-chart">${days.map(day=>{const active=Number(day.row.active_seconds||0),idle=Number(day.row.idle_seconds||0),total=active+idle,width=total/max*100,activeShare=total?active/total*100:0;const label=new Date(`${day.key}T00:00:00Z`).toLocaleDateString([],{weekday:'short',timeZone:'UTC'});return `<div class="daily-chart-row"><span class="daily-chart-day">${label}</span><span class="daily-chart-track" style="width:${width}%" title="${duration(active)} active · ${duration(idle)} idle"><i class="daily-chart-active" style="width:${activeShare}%;flex-basis:${activeShare}%"></i><i class="daily-chart-idle" style="width:${100-activeShare}%;flex-basis:${100-activeShare}%"></i></span><strong>${duration(total)}</strong></div>`}).join('')}<div class="chart-legend"><span><i class="legend-swatch active-swatch"></i>Active</span><span><i class="legend-swatch idle-swatch"></i>Idle</span></div></div>`;
 }
 
-function reportDailyChart(rows=[]) {
-  if(!rows.length)return '<div class="blank-state">No activity in this period</div>';
-  const max=Math.max(...rows.map(row=>Number(row.active_seconds||0)+Number(row.idle_seconds||0)),1);
-  return `<div class="daily-chart">${rows.map(row=>{const active=Number(row.active_seconds||0),idle=Number(row.idle_seconds||0),total=active+idle,activeShare=total?active/total*100:0,key=String(row.day).slice(0,10),label=new Date(`${key}T00:00:00Z`).toLocaleDateString([],{month:'short',day:'numeric',timeZone:'UTC'});return `<div class="daily-chart-row report-day-row" data-action="report-day" data-day="${esc(key)}" role="button" tabindex="0" aria-label="${esc(label)}, ${duration(active)} active, ${duration(idle)} idle. Open details." title="View activity details"><span class="daily-chart-day">${label}</span><span class="daily-chart-track" style="width:${total/max*100}%" title="${duration(active)} active · ${duration(idle)} idle"><i class="daily-chart-active" style="width:${activeShare}%;flex-basis:${activeShare}%"></i><i class="daily-chart-idle" style="width:${100-activeShare}%;flex-basis:${100-activeShare}%"></i></span><strong>${duration(total)}</strong></div>`}).join('')}<div class="chart-legend"><span><i class="legend-swatch active-swatch"></i>Active</span><span><i class="legend-swatch idle-swatch"></i>Idle</span></div></div>`;
-}
 
 function employeeAppsTable(apps = []) {
   if (!apps.length) return '<p class="blank-state">No app activity in this period</p>';
@@ -1174,67 +1174,321 @@ function renderReportWeekPicker({ choice, day, today, week, weekEnd }, prefix = 
   </section>`;
 }
 
-function renderReports() {
-  const { summary = {}, apps = [], productivity = [], employees = [], daily = [] } = state.report || {};
-  const { productive, categorized } = productivity.reduce((total, row) => {
-    const seconds = Number(row.seconds || 0);
-    if (row.category === 'productive') total.productive += seconds;
-    total.categorized += seconds;
-    return total;
-  }, { productive: 0, categorized: 0 });
+const reportsTabs = [
+  ['activity', 'Activity', 'chart'], ['applications', 'Applications', 'grid'],
+  ['employees', 'Employees', 'people'], ['productivity', 'Productivity', 'target'],
+  ['custom', 'Custom', 'calendar'],
+];
+
+function reportTrendSeries(rows, range) {
+  const days = reportDayCount(range);
+  const step = Math.max(1, Math.ceil(days / 30));
+  const series = Array.from({ length: Math.ceil(days / step) }, (_, index) => {
+    const day = shiftDay(range.from, index * step);
+    const through = shiftDay(range.from, Math.min(days, (index + 1) * step) - 1);
+    return { day, through: step > 1 ? through : null, active: 0, idle: 0 };
+  });
+  const from = Date.parse(range.from);
+  for (const row of rows) {
+    const interval = series[Math.floor((Date.parse(row.day) - from) / (step * 86_400_000))];
+    if (!interval) continue;
+    interval.active += Number(row.active_seconds || 0);
+    interval.idle += Number(row.idle_seconds || 0);
+  }
+  return series;
+}
+
+function reportCard(title, body, { subtitle = '', extraClass = '' } = {}) {
+  return `<section class="card card-border workspace-card overview-card report-card ${extraClass}"><div class="card-body">
+    <div class="section-header"><div><h2 class="card-title">${esc(title)}</h2>${subtitle ? `<p class="list-meta">${esc(subtitle)}</p>` : ''}</div></div>
+    ${body}
+  </div></section>`;
+}
+
+function reportApplicationUsage(apps, tracked) {
+  const palette = ['#245bbf', '#ad5a00', '#713db5', '#007a65', '#5b6473'];
+  const top = apps.slice(0, 4).map(app => ({ name: displayAppName(app.app_name), seconds: trackedSeconds(app) }));
+  const leftover = Math.max(0, tracked - top.reduce((sum, app) => sum + app.seconds, 0));
+  if (leftover > 0) top.push({ name: 'Others', seconds: leftover });
+  let edge = 0;
+  const segments = top.map((app, index) => {
+    const start = edge;
+    edge = Math.min(100, edge + app.seconds / tracked * 100);
+    return `${palette[index]} ${start}% ${edge}%`;
+  });
+  return reportCard('Application usage', tracked ? `<div class="report-application-usage">
+    <div class="report-donut" style="--report-slices:${segments.join(', ')}" role="img" aria-label="${esc(formatOverviewTime(tracked))} total tracked in applications">
+      <div><strong>${formatOverviewTime(tracked)}</strong><span>Total</span></div>
+    </div>
+    <dl class="report-donut-key">${top.map(({ name, seconds }, index) => `<div><dt><i style="background:${palette[index]}" aria-hidden="true"></i>${esc(name)}</dt><dd>${formatOverviewTime(seconds)}</dd><dd class="list-meta">${Math.round(seconds / tracked * 100)}%</dd></div>`).join('')}</dl>
+  </div>` : '<p class="blank-state">No application activity in this period.</p>', { subtitle: 'Total time spent by application' });
+}
+
+function reportEmployeeName(person) {
+  return `<span class="table-identity">${personAvatar(person.name)}<button class="row-link" type="button" data-action="report-employee" data-employee="${esc(person.employee_id)}" aria-label="View report for ${esc(person.name)}">${esc(person.name)}</button></span>`;
+}
+
+function reportEmployeeRanking(employees) {
+  const top = employees.filter(person => Number(person.active_seconds) > 0)
+    .sort((a, b) => Number(b.active_seconds) - Number(a.active_seconds)).slice(0, 3);
+  const max = Number(top[0]?.active_seconds || 1);
+  return reportCard('Top employees', top.length ? `<ol class="report-employee-rank">${top.map((person, index) => `<li><span class="report-rank-number">${index + 1}</span>${reportEmployeeName(person)}
+    <progress class="progress progress-primary" value="${Number(person.active_seconds)}" max="${max}" aria-label="Relative active time"></progress><strong>${formatOverviewTime(Number(person.active_seconds))}</strong></li>`).join('')}</ol>` : '<p class="blank-state">No employee activity in this period.</p>', { subtitle: 'By active time' });
+}
+
+function reportDailySummary(daily, range, totalEmployees) {
+  const byDay = new Map(daily.map(row => [row.day, row]));
+  for (let index = 0; index < Math.min(3, reportDayCount(range)); index++) {
+    const day = shiftDay(range.to, -index);
+    if (!byDay.has(day)) byDay.set(day, { day, active_employees: 0 });
+  }
+  const rows = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day)).map(row => {
+    const date = new Date(`${row.day}T00:00:00Z`);
+    const rate = activityRate(row);
+    return `<tr><td><button type="button" class="row-link" data-action="report-day" data-day="${esc(row.day)}">${esc(reportWeekdayLabel.format(date))}, ${esc(overviewDate.format(date))}</button></td>
+      <td>${formatOverviewTime(trackedSeconds(row))}</td><td>${rate === null ? '—' : `${rate}%`}</td><td>${Number(row.active_employees || 0)} / ${totalEmployees}</td></tr>`;
+  }).join('');
+  return reportCard('Daily summary', `<div class="table-scroll overflow-x-auto report-daily-scroll"><table class="table table-sm table-pin-rows">
+    <thead><tr><th scope="col">Date</th><th scope="col">Work time</th><th scope="col">Activity rate</th><th scope="col">Active employees</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+}
+
+function reportDetailTable(headers, rows, empty) {
+  if (!rows.length) return `<p class="blank-state">${esc(empty)}</p>`;
+  return `<div class="table-scroll overflow-x-auto"><table class="table table-sm"><thead><tr>${headers.map(label => `<th scope="col">${esc(label)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(cells => `<tr>${cells.map(value => `<td>${value}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function reportEmployeeAttention(employees) {
   const now = Date.now();
-  let issueCount = 0;
-  const attentionRows = employees.map(person => {
+  const entries = employees.flatMap(person => {
+    const tracked = trackedSeconds(person);
     const idle = Number(person.idle_seconds || 0);
-    const tracked = Number(person.active_seconds || 0) + idle;
-    const lastSeen = person.last_seen ? new Date(person.last_seen).getTime() : 0;
+    const lastSeen = Date.parse(person.last_seen);
     const issues = [];
     if (!tracked) issues.push('No activity in this period');
-    if (!lastSeen || now - lastSeen > 24 * 60 * 60 * 1000) issues.push(lastSeen ? `Last device check-in ${relativeTime(person.last_seen)}` : 'No device check-in');
+    if (!lastSeen || now - lastSeen > 86_400_000) issues.push(lastSeen ? `Last device check-in ${relativeTime(person.last_seen)}` : 'No device check-in');
     if (tracked >= 3600 && idle / tracked >= 0.5) issues.push(`${Math.round(idle / tracked * 100)}% of tracked time idle`);
-    issueCount += issues.length;
-    return issues.length ? `<li><strong>${esc(person.name)}</strong><span>${issues.map(esc).join(' · ')}</span></li>` : '';
-  }).join('');
-  const employeeRows = employees.map(row => `<tr><td><button type="button" class="row-link" data-action="report-employee" data-employee="${esc(row.employee_id)}" aria-label="View report for ${esc(row.name)}">${esc(row.name)}</button></td><td class="numeric">${duration(row.active_seconds)}</td><td class="numeric">${duration(row.productive_seconds)}</td></tr>`).join('');
-  const appRows = apps.map(app => `<tr><td>${esc(displayAppName(app.app_name))}</td><td class="numeric">${duration(app.seconds)}</td></tr>`).join('');
-  return `${pageHeading('Reports')}
-    ${renderReportWeekPicker(state.reportRange)}
-    <div class="summary-band">${metricStrip('Time totals', [['Active time', duration(summary.active_seconds)], ['Productive time', duration(productive)], ['Idle time', duration(summary.idle_seconds)]])}</div>
-    ${issueCount ? `<div class="report-attention">${disclosure('attention', 'Needs attention', `<ul class="attention-list">${attentionRows}</ul>`, issueCount)}</div>` : ''}
-    <div class="page-section report-insights">
-      <section class="card card-border workspace-card activity-analysis"><div class="card-body"><div class="section-header"><h2 class="card-title">Daily activity</h2></div>${reportDailyChart(daily)}</div></section>
-      <section class="card card-border workspace-card report-category"><div class="card-body"><div class="section-header"><h2 class="card-title">Activity by category</h2></div>
-        ${categorized > 0 ? `<p class="report-share"><strong>${Math.round(productive / categorized * 100)}%</strong> productive <span class="list-meta">of categorized active time</span></p>` : ''}
-        ${categoryBreakdown(productivity)}
-      </div></section>
-    </div>
-    <section class="split-sections page-section">
-      <div class="card card-border workspace-card"><div class="card-body"><div class="section-header"><h2 class="card-title">Employees</h2></div><div class="table-scroll overflow-x-auto"><table class="table table-zebra"><thead><tr><th scope="col">Employee</th><th scope="col" class="numeric">Active time</th><th scope="col" class="numeric">Productive time</th></tr></thead><tbody>${employeeRows || '<tr><td colspan="3" class="empty-row">No activity in this period</td></tr>'}</tbody></table></div></div></div>
-      <div class="card card-border workspace-card"><div class="card-body"><div class="section-header"><h2 class="card-title">Top applications</h2></div>${appRows ? `<div class="table-scroll overflow-x-auto"><table class="table table-zebra table-sm"><thead><tr><th scope="col">Application</th><th scope="col" class="numeric">Active time</th></tr></thead><tbody>${appRows}</tbody></table></div>` : '<p class="blank-state">No app activity in this period</p>'}</div></div>
-    </section>
-    <div class="disclosure-group">${disclosure('report-data', 'Report totals', `<dl class="detail-metrics"><div><dt>Activity intervals</dt><dd>${Number(summary.records || 0).toLocaleString()}</dd></div><div><dt>Devices</dt><dd>${Number(summary.devices || 0).toLocaleString()}</dd></div></dl>`)}</div>`;
-}
-function renderCategories() {
-  const detected = new Map((state.discoveredApps||[]).map(app=>[app.app_name,app]));
-  for (const rule of state.categories||[]) if (!detected.has(rule.app_name)) detected.set(rule.app_name,{app_name:rule.app_name,active_seconds:0,category:rule.category,updated_at:rule.updated_at});
-  const rows=[...detected.values()].sort((a,b)=>Number(b.active_seconds||0)-Number(a.active_seconds||0));
-  const visible=state.showAllApps?rows:rows.filter(row=>{
-    const utility=row.is_utility||isUtilityApp(row.app_name);
-    const mapped=state.categories.some(rule=>rule.app_name===row.app_name);
-    return !utility&&(Number(row.active_seconds||0)>=300||mapped);
+    return issues.length ? [{ name: person.name, issues }] : [];
   });
-  const appRows=visible.map(row=>{
-    const utility=row.is_utility||isUtilityApp(row.app_name),rule=state.categories.find(item=>item.app_name===row.app_name),mapped=!!rule;
-    return `<tr data-search="${esc(row.app_name.toLowerCase())}"><td class="identity-cell"><strong title="${esc(row.app_name)}">${esc(displayAppName(row.app_name))}</strong></td><td>${utility ? 'Excluded utility' : mapped ? `<span class="badge badge-sm badge-ghost category-tag"><i class="status status-xs" aria-hidden="true" style="background:${categoryChartColors[rule.category] || 'var(--text-muted)'}"></i><span>${esc(categoryName(rule.category))}</span></span>` : 'Uncategorized'}</td><td class="numeric">${duration(row.active_seconds)}</td><td><div class="row-actions">${utility ? (mapped ? `<button type="button" class="btn btn-link btn-sm" data-action="delete-category" data-app="${esc(row.app_name)}">Remove rule</button>` : '—') : `<button type="button" class="btn btn-link btn-sm" data-action="edit-category" data-app="${esc(row.app_name)}">${mapped ? 'Edit' : 'Categorize'}</button>${mapped ? `<button type="button" class="btn btn-link btn-sm" data-action="delete-category" data-app="${esc(row.app_name)}">Remove</button>` : ''}`}</div></td></tr>`;
+  if (!entries.length) return '';
+  const rows = entries.map(({ name, issues }) => `<li class="py-2"><strong>${esc(name)}</strong><p class="list-meta">${issues.map(esc).join(' · ')}</p></li>`).join('');
+  return `<div class="disclosure-group mt-4">${disclosure('attention', 'Needs attention', `<ul class="divide-y divide-base-300">${rows}</ul>`, entries.reduce((sum, entry) => sum + entry.issues.length, 0))}</div>`;
+}
+
+function renderReportMetrics(report, range) {
+  const tracked = trackedSeconds(report.summary);
+  const prior = state.reportComparison?.summary;
+  const previousTracked = trackedSeconds(prior);
+  const rate = activityRate(report.summary);
+  const previousRate = activityRate(prior);
+  const active = report.employees.filter(person => Number(person.active_seconds) > 0).length;
+  const average = report.employees.length ? tracked / (reportDayCount(range) * report.employees.length) : 0;
+  const change = previousTracked ? Math.round((tracked - previousTracked) / previousTracked * 100) : null;
+  const comparison = 'Compared with the preceding period';
+  return `<div class="overview-metrics live-metrics report-metrics" aria-label="Report metrics">
+    ${overviewMetric('Total work time', formatOverviewTime(tracked), 'clock', 'active', { change, changeUnit: '%', comparison, description: 'Total active and idle time in the selected period' })}
+    ${overviewMetric('Avg. daily time', formatOverviewTime(average), 'screen', 'accent', { change, changeUnit: '%', comparison, description: 'Average tracked time per employee per calendar day' })}
+    ${overviewMetric('Avg. activity rate', rate === null ? '—' : `${rate}%`, 'pulse', 'away', { change: rate !== null && previousRate !== null ? rate - previousRate : null, comparison })}
+    ${overviewMetric('Active employees', `${active} <span class="live-metric-total">/ ${report.employees.length}</span>`, 'people', 'accent', { description: 'Employees with active time in the selected period' })}
+  </div>`;
+}
+
+function renderCustomReportFilters(range) {
+  return `<section class="card card-border workspace-card report-custom"><div class="card-body">
+    <div class="join report-mobile-presets" role="group" aria-label="Recent periods">
+      <button type="button" class="btn btn-sm join-item" data-action="report-preset" data-day="last7">Last 7 days</button>
+      <button type="button" class="btn btn-sm join-item" data-action="report-preset" data-day="last30">Last 30 days</button>
+    </div>
+    ${renderReportWeekPicker(range)}
+    <form id="report-custom-form" class="report-custom-form">
+      <label>From <input class="input input-sm" type="date" name="from" min="0001-01-01" max="${range.today}" value="${range.from}" required></label>
+      <label>To <input class="input input-sm" type="date" name="to" min="0001-01-01" max="${range.today}" value="${range.to}" required></label>
+      <button type="submit" class="btn btn-sm">Apply range</button><p class="form-error" role="alert"></p>
+    </form>
+  </div></section>`;
+}
+
+function renderReports() {
+  const report = state.report;
+  const range = state.reportRange;
+  const { summary, productivity, employees, daily } = report;
+  const apps = report.apps.map(app => ({ ...app, active_seconds: Number(app.seconds || 0) }))
+    .filter(app => trackedSeconds(app) > 0).sort((a, b) => trackedSeconds(b) - trackedSeconds(a));
+  const applications = reportApplicationUsage(apps, trackedSeconds(summary));
+  const tab = state.reportTab;
+  let content;
+  if (tab === 'applications') {
+    content = `<div class="report-grid">${applications}${reportCard('Applications', reportDetailTable(
+      ['Application', 'Active', 'Idle', 'Tracked'], apps.map(app => [esc(displayAppName(app.app_name)), duration(app.active_seconds), duration(app.idle_seconds), formatOverviewTime(trackedSeconds(app))]),
+      'No app activity in this period.'))}</div>`;
+  } else if (tab === 'employees') {
+    content = reportCard('Employee activity', reportDetailTable(['Employee', 'Active', 'Idle', 'Productive'],
+      employees.map(person => [reportEmployeeName(person), duration(person.active_seconds), duration(person.idle_seconds), duration(person.productive_seconds)]),
+      'No employees in this workspace.')) + reportEmployeeAttention(employees);
+  } else if (tab === 'productivity') {
+    const productive = productivity.find(row => row.category === 'productive');
+    const total = productivity.reduce((sum, row) => sum + Number(row.seconds), 0);
+    const share = total ? `<p class="report-productivity-share"><strong>${Math.round(Number(productive?.seconds || 0) / total * 100)}%</strong> of work app time was productive</p>` : '';
+    content = `<div class="report-grid">${reportCard('Productivity by category', share + categoryBreakdown(productivity))}
+      ${reportCard('Productive time by employee', reportDetailTable(['Employee', 'Productive time'], employees.slice()
+        .sort((a, b) => Number(b.productive_seconds) - Number(a.productive_seconds))
+        .map(person => [reportEmployeeName(person), duration(person.productive_seconds)]), 'No employees in this workspace.'))}</div>`;
+  } else {
+    const series = reportTrendSeries(daily, range);
+    content = `<div class="report-grid">
+      ${reportCard('Activity trend', renderActivityChart(series), { subtitle: 'Team active vs. idle time', extraClass: 'report-trend' })}
+      ${applications}
+    </div><div class="report-grid report-grid-bottom">${reportEmployeeRanking(employees)}${reportDailySummary(daily, range, employees.length)}</div>`;
+  }
+  $('#report-range-select').value = ['last7', 'last30', 'today', 'yesterday'].includes(range.choice) ? range.choice : 'custom';
+  return `<header class="page-heading overview-heading report-heading">
+    <div><h1>Reports</h1><p>Insights on productivity, app usage, and team activity.</p></div>
+    <button class="btn btn-primary report-export" type="button" data-action="export-report">${overviewIcon('download')}Export report</button>
+  </header>
+  <nav class="tabs tabs-box reports-tabs" role="tablist" aria-label="Report views">${reportsTabs.map(([value, label, icon]) => `<button type="button" class="tab${value === tab ? ' tab-active' : ''}" id="report-tab-${value}" role="tab" aria-selected="${value === tab}" aria-controls="report-tab-panel" tabindex="${value === tab ? 0 : -1}" data-report-tab="${value}" data-action="report-tab">${overviewIcon(icon)}${label}</button>`).join('')}</nav>
+  <div id="report-tab-panel" role="tabpanel" aria-labelledby="report-tab-${tab}">
+    ${tab === 'custom' ? renderCustomReportFilters(range) : ''}
+    ${renderReportMetrics(report, range)}
+    ${content}
+  </div>`;
+}
+
+function exportReport() {
+  const { apps, daily, employees, productivity } = state.report;
+  const tab = state.reportTab;
+  const { from, to } = state.reportRange;
+  let headers, rows;
+  if (tab === 'applications') {
+    headers = ['Application', 'Active seconds', 'Idle seconds'];
+    rows = apps.map(app => [displayAppName(app.app_name), app.seconds, app.idle_seconds || 0]);
+  } else if (tab === 'employees') {
+    headers = ['Employee', 'Active seconds', 'Idle seconds', 'Productive seconds'];
+    rows = employees.map(person => [person.name, person.active_seconds, person.idle_seconds, person.productive_seconds]);
+  } else if (tab === 'productivity') {
+    headers = ['Category', 'Active seconds'];
+    rows = productivity.map(row => [categoryName(row.category), row.seconds]);
+  } else {
+    headers = ['Date', 'Active seconds', 'Idle seconds', 'Active employees'];
+    rows = daily.map(row => [row.day, row.active_seconds, row.idle_seconds, row.active_employees || 0]);
+  }
+  const quote = value => {
+    const cell = String(value ?? '');
+    const safe = typeof value === 'string' && /^[\s]*[=+\-@]/.test(cell) ? `'${cell}` : cell;
+    return `"${safe.replaceAll('"', '""')}"`;
+  };
+  const csv = [headers, ...rows].map(row => row.map(quote).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `mycelium-${tab}-${from}-to-${to}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const appCategoryGroups = [
+  { key: 'productive', label: 'Productive', description: 'Apps that support work', icon: 'target', color: 'var(--color-success)' },
+  { key: 'neutral', label: 'Neutral', description: 'General-purpose apps', icon: 'stack', color: '#245bbf' },
+  { key: 'distracting', label: 'Unproductive', description: 'Apps classified as distractions', icon: 'pulse', color: 'var(--chart-unproductive)' },
+  { key: 'uncategorized', label: 'Uncategorized', description: 'Apps awaiting a rule', icon: 'grid', color: 'var(--chart-uncategorized)' },
+];
+
+function categoryApplications() {
+  const rules = new Map(state.categories.map(rule => [rule.app_name, rule]));
+  const names = new Map(state.discoveredApps.map(app => [app.app_name, app]));
+  for (const name of rules.keys()) if (!names.has(name)) names.set(name, { app_name: name });
+  return [...names.values()].map(app => {
+    const rule = rules.get(app.app_name);
+    const utility = app.is_utility || isUtilityApp(app.app_name);
+    return { ...app, rule, group: utility ? 'utility' : rule?.category || 'uncategorized', seconds: trackedSeconds(app) };
+  }).sort((a, b) => b.seconds - a.seconds || a.app_name.localeCompare(b.app_name));
+}
+
+function renderCategoryUsage(groups, total) {
+  if (!total) return '<p class="blank-state">No tracked app time in this period.</p>';
+  let edge = 0;
+  const slices = groups.filter(group => group.seconds > 0).map(group => {
+    const start = edge;
+    edge += group.seconds / total * 100;
+    return `${group.color} ${start}% ${edge}%`;
+  });
+  return `<div class="report-application-usage category-usage">
+    <div class="report-donut" style="--report-slices:${slices.join(', ')}" role="img" aria-label="${esc(formatOverviewTime(total))} total tracked in categories"><div><strong>${formatOverviewTime(total)}</strong><span>Total</span></div></div>
+    <dl class="report-donut-key category-usage-key">${groups.map(group => `<div><dt><i style="background:${group.color}" aria-hidden="true"></i>${group.label}</dt><dd>${Math.round(group.seconds / total * 100)}%</dd></div>`).join('')}</dl>
+  </div>`;
+}
+
+function renderCategoryRules(apps, scope) {
+  const group = appCategoryGroups.find(group => group.key === scope);
+  const title = group ? `${group.label} applications` : scope === 'utility' ? 'Excluded Windows utilities' : 'Application rules';
+  const rows = apps.filter(app => scope === 'all' ? app.group !== 'utility' : app.group === scope).map(app => {
+    const name = app.app_name;
+    return `<tr data-search="${esc(name)}"><td class="identity-cell"><strong title="${esc(name)}">${esc(displayAppName(name))}</strong></td><td>${esc(appCategoryGroups.find(group => group.key === app.group)?.label || 'Excluded utility')}</td><td>${formatOverviewTime(app.seconds)}</td><td><div class="row-actions">
+      ${scope === 'utility' ? '' : `<button type="button" class="btn btn-sm" data-action="edit-category" data-app="${esc(name)}">${app.rule ? 'Edit' : 'Categorize'}</button>`}
+      ${app.rule ? `<button type="button" class="btn btn-ghost btn-sm" data-action="delete-category" data-app="${esc(name)}">Remove</button>` : ''}
+    </div></td></tr>`;
   }).join('');
-  return `${pageHeading('App categories')}
-    <section class="card card-border workspace-card page-section" aria-label="Applications"><div class="card-body">
-      <div class="section-header list-toolbar"><h2 class="card-title">Application rules</h2><div class="table-tools">
-        <input class="input input-sm search-box" id="category-search" data-list-filter aria-label="Search applications" placeholder="Search apps…">
-        <button type="button" class="btn btn-sm" data-action="toggle-all-apps">${state.showAllApps ? 'Show fewer apps' : 'Show all apps'}</button>
-      </div></div>
-      <div class="table-scroll overflow-x-auto"><table class="table table-zebra categories-table"><thead><tr><th scope="col">Application</th><th scope="col">Category</th><th scope="col" class="numeric">Active time</th><th scope="col">Actions</th></tr></thead><tbody id="category-rows">${appRows || '<tr><td colspan="4" class="empty-row">No applications to categorize</td></tr>'}</tbody></table></div>
-    </div></section>`;
+  return `<section class="card card-border workspace-card page-section category-rules" id="category-rules" aria-labelledby="category-rules-title"><div class="card-body">
+    <div class="section-header list-toolbar"><h2 class="card-title" id="category-rules-title" tabindex="-1">${title}</h2><div class="table-tools">
+      <input class="input input-sm search-box" id="category-search" data-list-filter aria-label="Search application rules" placeholder="Search applications…">
+      <button type="button" class="btn btn-sm" data-action="close-category-rules">Close</button>
+    </div></div>
+    <div class="table-scroll overflow-x-auto"><table class="table table-sm categories-table"><thead><tr><th scope="col">Application</th><th scope="col">Category</th><th scope="col">Tracked time</th><th scope="col">Actions</th></tr></thead><tbody id="category-rows">${rows || '<tr><td colspan="4" class="empty-row">No applications in this group.</td></tr>'}</tbody></table></div>
+  </div></section>`;
+}
+
+function renderCategories() {
+  const apps = categoryApplications();
+  const groups = appCategoryGroups.map(group => {
+    const members = apps.filter(app => app.group === group.key);
+    return { ...group, apps: members, seconds: members.reduce((sum, app) => sum + app.seconds, 0) };
+  });
+  const total = groups.reduce((sum, group) => sum + group.seconds, 0);
+  const appCount = groups.reduce((sum, group) => sum + group.apps.length, 0);
+  const top = groups.reduce((best, group) => group.seconds > (best?.seconds || 0) ? group : best, null);
+  const filters = [{ key: 'all', label: 'All Categories' }, ...groups.filter(group => group.key !== 'uncategorized')];
+  const rows = groups.map(group => {
+    const share = total ? group.seconds / total * 100 : 0;
+    const previews = group.apps.slice(0, 3).map(({ app_name: name }) => `<span title="${esc(displayAppName(name))}">${overviewAppIcon(name)}</span>`).join('');
+    const remaining = group.apps.length - 3;
+    return `<tr data-category-group="${group.key}" data-search="${esc(`${group.label} ${group.description} ${group.apps.map(app => `${app.app_name} ${displayAppName(app.app_name)}`).join(' ')}`)}"${state.categoryFilter === 'all' || state.categoryFilter === group.key ? '' : ' hidden'}>
+      <th scope="row"><button class="category-identity" type="button" data-action="open-category-rules" data-group="${group.key}"><span class="category-icon">${overviewIcon(group.icon)}</span><span><strong>${group.label}</strong><small>${group.description}</small></span></button></th>
+      <td><div class="category-app-previews" aria-label="${group.apps.length} applications">${previews || '—'}${remaining > 0 ? `<span class="badge badge-sm">+${remaining}</span>` : ''}</div></td>
+      <td><strong>${formatOverviewTime(group.seconds)}</strong></td>
+      <td><div class="category-share"><progress class="progress progress-primary" value="${share}" max="100" aria-hidden="true"></progress><span>${Math.round(share)}%</span></div></td>
+    </tr>`;
+  }).join('');
+  const management = [
+    ['tag', 'Categorize applications', 'Assign rules to uncategorized apps', 'uncategorized'],
+    ['grid', 'Application rules', 'Review or change app classifications', 'all'],
+    ['filter', 'Automatic utility exclusion', 'Review excluded Windows tools', 'utility'],
+  ].map(([icon, title, description, group]) => `<button class="category-manage-item" type="button" data-action="open-category-rules" data-group="${group}"><span class="category-icon">${overviewIcon(icon)}</span><span><strong>${title}</strong><small>${description}</small></span>${overviewIcon('arrow')}</button>`).join('');
+  return `<header class="page-heading overview-heading report-heading"><div><h1>App Categories</h1><p>Classify applications and analyze time spent by category.</p></div>
+    <button class="btn btn-primary report-export" type="button" data-action="add-category">${overviewIcon('plus')}Add category rule</button>
+  </header>
+  <div class="overview-metrics live-metrics category-metrics" aria-label="Category metrics">
+    ${overviewMetric('Total applications', appCount, 'stack', 'accent', { description: 'Discovered and configured work apps' })}
+    ${overviewMetric('Categories', groups.length, 'grid', 'away')}
+    ${overviewMetric('Tracked time', formatOverviewTime(total), 'clock', 'active')}
+    ${overviewMetric('Top category', top?.label || '—', 'trend', 'accent')}
+  </div>
+  <div class="join report-mobile-presets category-mobile-period" role="group" aria-label="Category date range">
+    <button class="btn btn-sm join-item" type="button" data-action="overview-period" data-overview-period="7" aria-pressed="${state.overviewDays === 7}">Last 7 days</button>
+    <button class="btn btn-sm join-item" type="button" data-action="overview-period" data-overview-period="30" aria-pressed="${state.overviewDays === 30}">Last 30 days</button>
+  </div>
+  <div class="category-dashboard">
+    <section class="card card-border workspace-card overview-card category-overview" aria-label="Category breakdown"><div class="card-body">
+      <div class="live-toolbar category-toolbar">
+        <div class="join live-filters" role="group" aria-label="Filter categories">${filters.map(({ key, label }) => `<button type="button" class="btn btn-sm join-item" data-category-filter="${key}" aria-pressed="${key === state.categoryFilter}">${label}</button>`).join('')}</div>
+        <label class="live-search">${overviewIcon('search')}<input type="search" class="input input-sm" id="category-group-search" data-list-filter aria-label="Search categories or applications" placeholder="Search categories…"></label>
+      </div>
+      <div class="table-scroll overflow-x-auto"><table class="table table-sm category-summary-table"><thead><tr><th scope="col">Category</th><th scope="col">Applications</th><th scope="col">Total time</th><th scope="col">Usage share</th></tr></thead><tbody>${rows}<tr id="category-no-matches" hidden><td class="empty-row" colspan="4">No matching categories</td></tr></tbody></table></div>
+    </div></section>
+    <div class="category-side">
+      ${reportCard('Time by category', renderCategoryUsage(groups, total))}
+      ${reportCard('Manage categories', `<div class="category-manage">${management}</div>`)}
+    </div>
+  </div>
+  ${state.categoryRules ? renderCategoryRules(apps, state.categoryRules) : ''}`;
 }
 function bindPageLinks(root) {
   $$('[data-page]', root).forEach(link => link.onclick = () => navigate(link.dataset.page));
@@ -1243,6 +1497,26 @@ function bindPageLinks(root) {
 function bindPageActions() {
   bindPageLinks($('#page-content'));
   bindHourlyActivity($('#page-content'));
+  const categorySearch = $('#category-group-search');
+  if (categorySearch) {
+    const controls = $$('[data-category-filter]');
+    const rows = $$('[data-category-group]');
+    const filter = () => {
+      const query = categorySearch.value.trim().toLowerCase();
+      for (const row of rows) {
+        const matchesGroup = state.categoryFilter === 'all' || state.categoryFilter === row.dataset.categoryGroup;
+        row.hidden = !matchesGroup || !row.dataset.search.toLowerCase().includes(query);
+      }
+      $('#category-no-matches').hidden = rows.some(row => !row.hidden);
+    };
+    categorySearch.addEventListener('input', filter);
+    for (const control of controls) control.addEventListener('click', () => {
+      state.categoryFilter = control.dataset.categoryFilter;
+      for (const button of controls) button.setAttribute('aria-pressed', String(button === control));
+      filter();
+    });
+    filter();
+  }
   const screenshotPlayer = $('.screenshot-player');
   const screenshotError = $('#screenshot-playback-error');
   screenshotPlayer?.addEventListener('error', () => {
@@ -1270,8 +1544,8 @@ function bindPageActions() {
     renderPage();
     $('#people-sort')?.focus({ preventScroll: true });
   });
-  $('.live-detail-tabs')?.addEventListener('keydown', event => {
-    const tabs = $$('[data-live-panel]', event.currentTarget);
+  for (const tablist of $$('.live-detail-tabs, .reports-tabs')) tablist.addEventListener('keydown', event => {
+    const tabs = $$('[role="tab"]', event.currentTarget);
     const index = tabs.indexOf(document.activeElement);
     const targets = { ArrowLeft: (index - 1 + tabs.length) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
     if (!Object.hasOwn(targets, event.key)) return;
@@ -1330,7 +1604,20 @@ function bindPageActions() {
     updateEmployeeSelection();
   });
   $('#employee-message-form')?.addEventListener('submit',sendEmployeeMessage);
-  $$('.report-day-row').forEach(row=>row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click()}}));
+  $('#report-custom-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const from = String(data.get('from'));
+    const to = String(data.get('to'));
+    if (!validPeriod(from) || !validPeriod(to) || from > to) {
+      $('.form-error', event.currentTarget).textContent = 'Choose a valid date range.';
+      return;
+    }
+    state.reportChoice = 'custom';
+    state.reportCustom = { from, to };
+    state.reportWeek = null;
+    loadPage(false);
+  });
 }
 
 function updateEmployeeSelection() {
@@ -1470,7 +1757,19 @@ async function actionHandler(event) {
         break;
       }
       case 'overview-period': selectOverviewPeriod(event.currentTarget.dataset.overviewPeriod); break;
-      case 'toggle-all-apps': state.showAllApps = !state.showAllApps; renderPage(); break;
+      case 'open-category-rules':
+        state.categoryRules = event.currentTarget.dataset.group;
+        renderPage();
+        $('#category-rules-title')?.focus();
+        break;
+      case 'close-category-rules': {
+        const group = state.categoryRules;
+        state.categoryRules = null;
+        renderPage();
+        $(`[data-action="open-category-rules"][data-group="${group}"]`)?.focus();
+        break;
+      }
+      case 'add-category': showCategoryModal(); break;
       case 'open-live-person':
         state.liveEmployee = employee;
         state.liveLogOffset = 0;
@@ -1511,6 +1810,12 @@ async function actionHandler(event) {
         state.reportWeek = day === weekStart(todayKey()) ? null : day;
         await loadPage(false);
         break;
+      case 'report-preset': selectReportPreset(day); break;
+      case 'report-tab':
+        state.reportTab = event.currentTarget.dataset.reportTab;
+        renderPage();
+        break;
+      case 'export-report': exportReport(); break;
       case 'report-employee': openEmployeeReport(employee); break;
       case 'report-day': await openReportDrilldown(day); break;
       case 'play-segment': {
@@ -1666,7 +1971,11 @@ function showEmployeeRole(employee) {
 
 function showCategoryModal(appName) {
   const existing = state.categories.find(row => row.app_name === appName);
-  showModal(displayAppName(appName), '', `<form class="modal-form">
+  const appField = appName ? '' : `<label for="rule-app-name">Application name</label>
+    <input class="input w-full" id="rule-app-name" name="app_name" list="uncategorized-apps" maxlength="200" placeholder="e.g. code.exe" required autofocus>
+    <datalist id="uncategorized-apps">${categoryApplications().filter(app => app.group === 'uncategorized').map(app => `<option value="${esc(app.app_name)}"></option>`).join('')}</datalist>`;
+  showModal(appName ? displayAppName(appName) : 'Add category rule', '', `<form class="modal-form">
+    ${appField}
     <label for="app-category">Workspace category</label><select class="select w-full" id="app-category" name="category">
       <option value="productive" ${existing?.category === 'productive' ? 'selected' : ''}>Productive</option>
       <option value="neutral" ${existing?.category === 'neutral' ? 'selected' : ''}>Neutral</option>
@@ -1674,9 +1983,11 @@ function showCategoryModal(appName) {
     </select><p class="form-error" role="alert"></p>
     <div class="modal-action"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save category</button></div>
   </form>`, async data => {
+    const name = appName || String(data.get('app_name')).trim();
+    if (!name) throw new Error('Enter an application name.');
     const category = data.get('category');
     await api(existing ? `/app-categories/${encodeURIComponent(appName)}` : '/app-categories', {
-      method: existing ? 'PATCH' : 'POST', body: JSON.stringify(existing ? { category } : { app_name: appName, category }),
+      method: existing ? 'PATCH' : 'POST', body: JSON.stringify(existing ? { category } : { app_name: name, category }),
     });
     notify('Category saved');
     await loadPage(false);
