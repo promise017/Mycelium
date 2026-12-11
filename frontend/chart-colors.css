@@ -1,0 +1,10 @@
+:root {
+  --chart-active: green;
+  --chart-idle: white;
+  --activity-track: #1a2230;
+  --chart-neutral: #006b66;
+  --chart-unproductive: #b01658;
+  --chart-uncategorized: #6f3ba5;
+  --chart-track: #e6ecf5;
+  --chart-track-outline: #788291;
+}

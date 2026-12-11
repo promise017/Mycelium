@@ -1,0 +1,45 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss" source(none);
+@import "./style.css";
+@source "./index.html";
+@source "./script.js";
+
+@plugin "daisyui" {
+  themes: false;
+  exclude: rootscrollgutter;
+}
+
+@plugin "daisyui/theme" {
+  name: "mycelium";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #fafafa;
+  --color-base-300: #e8e8e8;
+  --color-base-content: #171717;
+  --color-primary: #ba1527;
+  --color-primary-content: #ffffff;
+  --color-secondary: #525252;
+  --color-secondary-content: #ffffff;
+  --color-accent: var(--color-primary);
+  --color-accent-content: var(--color-primary-content);
+  --color-neutral: var(--color-base-content);
+  --color-neutral-content: #ffffff;
+  --color-info: #175cd3;
+  --color-info-content: #ffffff;
+  --color-success: #137a43;
+  --color-success-content: #ffffff;
+  --color-warning: #925600;
+  --color-warning-content: #ffffff;
+  --color-error: var(--color-primary);
+  --color-error-content: var(--color-primary-content);
+  --radius-selector: 0.375rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}

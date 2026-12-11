@@ -63,7 +63,13 @@ def connect(path: Path) -> sqlite3.Connection:
     # Losing the last few seconds of activity is not worth the disk churn on
     # somebody's work machine.
     conn.execute("PRAGMA synchronous=NORMAL")
+    # Activity rows can include window titles. Overwrite deleted cell content
+    # so synced rows are not left in reusable SQLite pages.
+    conn.execute("PRAGMA secure_delete=ON")
     conn.executescript(_SCHEMA)
+    # Older clients retained acknowledged rows with synced=1. They are already
+    # safely stored on the server, so clear those local copies on upgrade.
+    conn.execute("DELETE FROM intervals WHERE synced = 1")
     return conn
 
 
@@ -121,6 +127,15 @@ class Store:
             # right failure: the agent must never stall the machine it watches.
             self.dropped += 1
 
+    def acknowledge(self, ids: list[str]) -> bool:
+        """Remove server-acknowledged intervals, preserving the single-writer
+        rule. Returns False if the queue stayed full."""
+        try:
+            self._queue.put(("acknowledge", ids), timeout=5)
+            return True
+        except queue.Full:
+            return False
+
     # -- lifecycle ---------------------------------------------------------
 
     def start(self) -> None:
@@ -131,24 +146,35 @@ class Store:
         """Flush the open interval and close the connection."""
         if self._thread is None:
             return
-        self._queue.put(_SENTINEL)
+        try:
+            self._queue.put(_SENTINEL, timeout=5)
+        except queue.Full:
+            pass
         self._thread.join(timeout=10)
         self._thread = None
 
     # -- writer thread -----------------------------------------------------
 
     def _run(self) -> None:
-        # The connection is created here, inside the thread that uses it.
-        # SQLite connections are thread-affine by default, and this is the only
-        # thread that will ever touch it.
         self._conn = connect(self._path)
+
         try:
             while True:
                 item = self._queue.get()
+
                 if item is _SENTINEL:
                     self._close_open()
                     return
+
+                if isinstance(item, tuple) and item[0] == "acknowledge":
+                    self._conn.executemany(
+                        "DELETE FROM intervals WHERE uuid = ?",
+                        [(uid,) for uid in item[1]],
+                    )
+                    continue
+
                 self._ingest(item)
+
         finally:
             if self._conn is not None:
                 self._conn.close()
@@ -258,5 +284,25 @@ def read_intervals(path: Path, since: datetime) -> list[sqlite3.Row]:
             """,
             (since.astimezone(UTC).isoformat(),),
         ).fetchall()
+    finally:
+        conn.close()
+
+
+def read_unsynced(path: Path, limit: int = 100) -> list[dict]:
+    """Oldest unsynced intervals, as plain dicts ready to send to the server."""
+    conn = connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM intervals
+            WHERE synced = 0
+            ORDER BY started_at
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
     finally:
         conn.close()

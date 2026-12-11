@@ -1,18 +1,13 @@
-"""Agent entrypoint.
+"""Agent entrypoint for activity collection and consented screen capture.
 
-Two commands for now:
-
-    ppagent collect     run the tick loop until Ctrl-C
-    ppagent dump        print what was collected
-
-Step 1 is deliberately offline. No network, no screenshots, no auth -- the
-point is to get a day of real data on disk and look at it before anything
-downstream is designed against guesses.
+`ppagent collect` runs until Ctrl-C. `ppagent dump` prints locally buffered
+activity intervals.
 """
 
 from __future__ import annotations
 
 import argparse
+import queue
 import sqlite3
 import sys
 import time
@@ -21,6 +16,12 @@ from datetime import datetime, timedelta
 
 from . import config, sampler
 from .store import OpenInterval, Store, read_intervals
+import threading
+
+from .sync import prepare_device, run_sync
+from .screenshots import ScreenshotRecorder, run_screenshot_sync
+
+from ppcommon.models import CurrentActivity
 
 _TITLE_WIDTH = 52
 
@@ -46,10 +47,154 @@ def _truncate(text: str | None, width: int = _TITLE_WIDTH) -> str:
 # -- collect ---------------------------------------------------------------
 
 
-def collect(interval: float) -> int:
-    path = config.db_path()
-    print(f"collecting every {interval:g}s -> {path}")
-    print("Ctrl-C to stop\n")
+def collect(
+    interval: float,
+    employee_session=None,
+    device_session=None,
+    stop_event: threading.Event | None = None,
+    on_manager_message=None,
+    message_ack_queue: queue.Queue[str] | None = None,
+    *,
+    log_activity: bool = True,
+) -> int:
+
+    if employee_session is None or device_session is None:
+        employee, device = prepare_device()
+    else:
+        employee, device = employee_session, device_session
+
+    path = config.db_path(
+        employee["employee_id"],
+        device["device_id"]
+    )
+
+    print(f"Collecting every {interval:g}s -> {path}")
+    print("Ctrl-C to stop")
+
+    latest = None
+
+    latest_lock = threading.Lock()
+
+    stop_event = stop_event or threading.Event()
+
+    def get_latest():
+
+        with latest_lock:
+            return latest
+
+    def announce(closed: OpenInterval):
+
+        started = closed.started_at.astimezone().strftime(
+            "%H:%M:%S"
+        )
+
+        print(
+            f"{started}  {closed.app_name:<18} "
+            f"{_human(closed.total_seconds):>6}"
+        )
+
+    store = Store(
+        path,
+        tick_seconds=interval,
+        idle_threshold=config.IDLE_THRESHOLD_SECONDS,
+        max_interval_seconds=config.MAX_INTERVAL_SECONDS,
+        on_close=announce if log_activity else None,
+    )
+
+    store.start()
+    message_ack_queue = message_ack_queue or queue.Queue()
+
+    sync_thread = threading.Thread(
+        target=run_sync,
+        args=(
+            store,
+            path,
+            device,
+            get_latest,
+            stop_event,
+            on_manager_message,
+            message_ack_queue,
+        ),
+        daemon=True
+    )
+
+    sync_thread.start()
+
+    screenshots = ScreenshotRecorder(
+        employee["employee_id"],
+        device["device_id"],
+    )
+    screenshots.start(get_latest, stop_event)
+    screenshot_upload_stop = threading.Event()
+    screenshot_sync_thread = threading.Thread(
+        target=run_screenshot_sync,
+        args=(employee["employee_id"], device["device_id"], device, screenshot_upload_stop),
+        daemon=True,
+        name="screenshot-upload",
+    )
+    screenshot_sync_thread.start()
+
+    ticks = 0
+
+    next_at = time.monotonic()
+
+    try:
+
+        while not stop_event.is_set():
+
+            sample = sampler.sample()
+            store.submit(sample)
+
+            if sample.app_name == sampler.LOCKED:
+                status = "locked"
+
+            elif sample.idle_seconds >= config.IDLE_THRESHOLD_SECONDS:
+                status = "idle"
+
+            else:
+                status = "active"
+
+            with latest_lock:
+
+                latest = CurrentActivity(
+                    app_name=sample.app_name,
+                    window_title=sample.window_title,
+                    idle_seconds=sample.idle_seconds,
+                    observed_at=sample.at,
+                    status=status
+                )
+
+            ticks += 1
+
+            next_at += interval
+
+            delay = next_at - time.monotonic()
+
+            if delay < 0:
+
+                next_at = time.monotonic()
+                delay = 0
+
+            stop_event.wait(delay)
+
+    except KeyboardInterrupt:
+
+        print("\nStopping...")
+
+    finally:
+
+        stop_event.set()
+
+        screenshots.stop()
+        screenshot_upload_stop.set()
+        sync_thread.join()
+        screenshot_sync_thread.join()
+
+        store.stop()
+
+    print(f"{ticks} ticks, {store.dropped} dropped")
+
+    return 0
 
     def announce(closed: OpenInterval) -> None:
         # Runs on the writer thread, right after the row is inserted.

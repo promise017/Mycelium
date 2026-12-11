@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" data-theme="mycelium">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mycelium · Admin workspace</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="chart-colors.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main id="auth-screen" class="signin">
+    <aside class="signin-brandplate bg-neutral text-neutral-content" aria-label="Mycelium">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">m.</span>Mycelium</div>
+      <p>Admin workspace</p>
+    </aside>
+    <section class="signin-main" aria-labelledby="auth-title">
+      <div class="card card-border bg-base-100 signin-form-wrap"><div class="card-body">
+        <div class="brand signin-identity"><span class="brand-mark" aria-hidden="true">m.</span>Mycelium</div>
+        <h1 id="auth-title">Admin sign in</h1>
+        <form id="login-form" class="signin-form">
+          <label for="login-email">Work email</label>
+          <input id="login-email" class="input w-full" type="email" autocomplete="username"
+                 placeholder="you@company.com" required>
+          <label for="login-password">Password</label>
+          <input id="login-password" class="input w-full" type="password" autocomplete="current-password" required>
+          <button id="login-submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
+          <p id="auth-error" class="form-error" role="alert"></p>
+        </form>
+        <p class="signin-note">Employee sign-in is in the desktop app.</p>
+      </div></div>
+    </section>
+  </main>
+
+  <div id="app" class="app drawer lg:drawer-open hidden">
+    <input id="workspace-drawer" class="drawer-toggle" type="checkbox" tabindex="-1" aria-hidden="true">
+    <main class="drawer-content main-area">
+      <header class="navbar topbar">
+        <div class="navbar-start">
+          <button type="button" id="menu-toggle" class="btn btn-ghost btn-square menu-toggle" aria-label="Open navigation"
+                  aria-controls="sidebar" aria-expanded="false">☰</button>
+          <nav class="breadcrumbs workspace-breadcrumbs" aria-label="Breadcrumb">
+            <ul><li><a href="#overview" id="workspace-home">Workspace</a></li><li id="workspace-current" aria-current="page">Overview</li></ul>
+          </nav>
+        </div>
+        <div class="navbar-end topbar-right">
+          <div class="badge connection" id="connection" role="status" aria-atomic="true">
+            <span class="status status-xs connection-dot" aria-hidden="true"></span><span id="connection-text">Connecting</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="refresh-button" aria-label="Refresh data"><span class="overview-shell-icon" data-overview-icon="refresh" aria-hidden="true"></span>Refresh</button>
+          <div id="overview-range-control" class="hidden">
+            <span data-overview-icon="calendar" aria-hidden="true"></span>
+            <select id="overview-range" class="select select-sm" aria-label="Team activity date range">
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </div>
+          <div id="report-range-control" class="hidden">
+            <span data-overview-icon="calendar" aria-hidden="true"></span>
+            <select id="report-range-select" class="select select-sm" aria-label="Report date range">
+              <option value="last7">Last 7 days</option>
+              <option value="last30">Last 30 days</option>
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="custom">Custom dates</option>
+            </select>
+          </div>
+        </div>
+      </header>
+      <div id="page-content" class="page-content"></div>
+      <div id="toast" class="alert notice-toast" role="status"></div>
+      <div id="modal-root"></div>
+    </main>
+    <div class="drawer-side workspace-drawer-side">
+      <button id="sidebar-scrim" class="drawer-overlay" type="button" aria-label="Close navigation" tabindex="-1"></button>
+      <aside class="sidebar bg-neutral text-neutral-content" id="sidebar">
+      <a class="brand" href="#overview" data-page="overview"><span class="brand-mark" aria-hidden="true">m.</span><span class="overview-brand-mark" data-overview-icon="brand" aria-hidden="true"></span>Mycelium</a>
+      <div class="workspace-switch">
+        <div class="avatar avatar-placeholder" aria-hidden="true"><div id="workspace-avatar" class="workspace-avatar">W</div></div>
+        <div class="workspace-copy"><strong id="workspace-name">Your workspace</strong></div>
+      </div>
+      <nav aria-label="Main navigation">
+        <ul class="menu menu-vertical w-full">
+          <li><button type="button" class="nav-link menu-active" data-page="overview" aria-current="page"><span class="overview-shell-icon" data-overview-icon="home" aria-hidden="true"></span>Overview</button></li>
+          <li><button type="button" class="nav-link" data-page="activity"><span class="overview-shell-icon" data-overview-icon="pulse" aria-hidden="true"></span>Live activity</button></li>
+          <li><button type="button" class="nav-link" data-page="people"><span class="overview-shell-icon" data-overview-icon="people" aria-hidden="true"></span>Employees</button></li>
+          <li><button type="button" class="nav-link" data-page="reports"><span class="overview-shell-icon" data-overview-icon="chart" aria-hidden="true"></span>Reports</button></li>
+          <li><button type="button" class="nav-link" data-page="categories"><span class="overview-shell-icon" data-overview-icon="grid" aria-hidden="true"></span>App categories</button></li>
+        </ul>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="user-row">
+          <div class="avatar avatar-placeholder" aria-hidden="true"><div class="user-avatar" id="admin-avatar">A</div></div>
+          <div class="user-copy"><strong id="admin-name">Administrator</strong><small class="overview-admin-role">Admin</small></div>
+          <button type="button" id="logout-button" class="btn btn-sm btn-ghost">Sign out</button>
+        </div>
+      </div>
+      </aside>
+    </div>
+  </div>
+</body>
+</html>

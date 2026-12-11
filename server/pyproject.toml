@@ -1,7 +1,7 @@
 [project]
 name = "ppserver"
 version = "0.1.0"
-description = "ProductivePeek ingest API, reporting and dashboard backend."
+description = "Mycelium ingest API, reporting and dashboard backend."
 requires-python = ">=3.12"
 
 dependencies = [
@@ -19,6 +19,8 @@ dependencies = [
     "arq>=0.26",
     "boto3>=1.35",
     "sentry-sdk[fastapi]>=2.14",
+    "email-validator>=2.4.0",
+    "tzdata>=2024.1",
 ]
 
 [dependency-groups]

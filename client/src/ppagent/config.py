@@ -10,6 +10,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+APP_NAME = "Mycelium"
+LEGACY_APP_NAME = "ProductivePeek"
+
 TICK_SECONDS = 5.0
 """How often the foreground window is sampled."""
 
@@ -26,10 +29,39 @@ is not written until the agent shuts down -- so a crash loses the whole day,
 and nothing is available to sync in the meantime."""
 
 
-def db_path() -> Path:
-    """Local buffer location. Per-user, because the agent runs per Windows
-    session and two employees on one machine must not share a database."""
+SERVER_URL = (
+    os.environ.get("MYCELIUM_SERVER_URL")
+    or os.environ.get("PRODUCTIVEPEEK_SERVER_URL")
+    or "http://127.0.0.1:8000"
+).rstrip("/")
+
+SYNC_SECONDS = 5
+
+BATCH_SIZE = 100
+
+WORK_TIMEZONE = "Asia/Kathmandu"
+
+def db_path(
+    employee_id: str | None = None,
+    device_id: str | None = None
+) -> Path:
+
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
-    directory = base / "ProductivePeek"
+
+    relative = Path()
+
+    if employee_id is not None:
+        relative /= employee_id
+
+    if device_id is not None:
+        relative /= device_id
+
+    directory = base / APP_NAME / relative
+    legacy = base / LEGACY_APP_NAME / relative
+    files = ("activity.db", "attendance.db", "screenshot_segments")
+    if not any((directory / name).exists() for name in files) and any((legacy / name).exists() for name in files):
+        directory = legacy
+
     directory.mkdir(parents=True, exist_ok=True)
+
     return directory / "activity.db"

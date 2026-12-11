@@ -1,4 +1,4 @@
-"""Shared data contract between the ProductivePeek agent and server."""
+"""Shared data contract between the Mycelium agent and server."""
 
 from ppcommon.models import (
     SCHEMA_VERSION,
@@ -8,6 +8,8 @@ from ppcommon.models import (
     IngestAck,
     RejectedRecord,
     ScreenshotMeta,
+    ScreenshotSegmentGrant,
+    ScreenshotSegmentUpload,
     ScreenshotSkipReason,
     ScreenshotUploadGrant,
     ScreenshotUploadRequest,
@@ -23,6 +25,8 @@ __all__ = [
     "IngestAck",
     "RejectedRecord",
     "ScreenshotMeta",
+    "ScreenshotSegmentGrant",
+    "ScreenshotSegmentUpload",
     "ScreenshotSkipReason",
     "ScreenshotUploadGrant",
     "ScreenshotUploadRequest",

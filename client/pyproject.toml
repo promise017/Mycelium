@@ -1,7 +1,7 @@
 [project]
 name = "ppagent"
 version = "0.1.0"
-description = "ProductivePeek Windows monitoring agent."
+description = "Mycelium Windows monitoring agent."
 # Pinned to the 3.12 line on purpose: pywin32, pynput and PyInstaller are the
 # slowest parts of the ecosystem to support a new Python release, and this
 # package gets frozen into an exe that ships to machines we can't easily fix.
@@ -13,14 +13,18 @@ dependencies = [
     "psutil>=6.0",
     "mss>=9.0.2",
     "pillow>=11.0",
+    "imageio-ffmpeg>=0.8.2",
     "httpx>=0.27",
     "pydantic>=2.9",
-    "pystray>=0.19.5",
+    "PyQt6>=6.8,<7",
     "structlog>=24.4",
+    "keyring>=25.7.0",
+    "tzdata>=2024.1",
 ]
 
 [project.scripts]
 ppagent = "ppagent.__main__:main"
+ppemployee = "ppagent.employee_gui:main"
 
 [dependency-groups]
 dev = [

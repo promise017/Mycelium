@@ -1,7 +1,7 @@
 [project]
 name = "ppcommon"
 version = "0.1.0"
-description = "Shared wire contract between the ProductivePeek agent and server."
+description = "Shared wire contract between the Mycelium agent and server."
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2.9"]
 

@@ -1,4 +1,4 @@
-"""The wire contract between the ProductivePeek agent and server.
+"""The wire contract between the Mycelium agent and server.
 
 This module is imported by *both* sides. Agents live on machines that are slow
 to update, so treat every change here as a public API change:
@@ -142,6 +142,24 @@ class ScreenshotMeta(_Wire):
 # Ingest envelope
 # --------------------------------------------------------------------------
 
+class CurrentActivity(_Wire):
+    app_name: str
+    window_title: str | None = None
+    idle_seconds: float = Field(ge=0)
+    observed_at: AwareDatetime
+    status: str
+
+class WorkShift(_Wire):
+    uuid: UUID = Field(default_factory=uuid4)
+    clocked_in_at: AwareDatetime
+    clocked_out_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_shift_times(self) -> WorkShift:
+        if self.clocked_out_at is not None and self.clocked_out_at < self.clocked_in_at:
+            raise ValueError("Clock-out cannot precede clock-in")
+        return self
+
 
 class ActivityBatch(_Wire):
     schema_version: int = SCHEMA_VERSION
@@ -154,7 +172,15 @@ class ActivityBatch(_Wire):
     intervals: list[ActivityInterval] = Field(default_factory=list)
     events: list[SessionEvent] = Field(default_factory=list)
     screenshots: list[ScreenshotMeta] = Field(default_factory=list)
+    current_activity: CurrentActivity | None = None
+    message_acknowledgements: list[UUID] = Field(default_factory=list)
 
+
+class ManagerMessage(_Wire):
+    message_id: UUID
+    sender_name: str
+    body: str
+    created_at: AwareDatetime
 
 class RejectedRecord(_Wire):
     uuid: UUID
@@ -170,6 +196,8 @@ class IngestAck(_Wire):
 
     server_time: AwareDatetime
     """Lets the agent detect clock skew. Users change their system clock."""
+    acknowledged_ids: list[UUID] = Field(default_factory=list)
+    messages: list[ManagerMessage] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------
@@ -185,6 +213,45 @@ class ScreenshotUploadRequest(_Wire):
 
 
 class ScreenshotUploadGrant(_Wire):
+    upload_url: str
+    storage_key: str
+    expires_at: AwareDatetime
+    headers: dict[str, str] = Field(default_factory=dict)
+
+
+class ScreenshotSegmentUpload(_Wire):
+    """Metadata for one locally encoded time-lapse segment."""
+
+    uuid: UUID
+    storage_key: str | None = None
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+    width: int = Field(gt=0, le=1280)
+    height: int = Field(gt=0, le=720)
+    fps: int = Field(default=1, ge=1, le=5)
+    frame_count: int = Field(ge=1, le=60)
+    offsets_ms: list[int] = Field(max_length=60)
+    byte_size: int = Field(gt=0, le=50 * 1024 * 1024)
+
+    @model_validator(mode="after")
+    def validate_offsets(self) -> ScreenshotSegmentUpload:
+        if len(self.offsets_ms) != self.frame_count:
+            raise ValueError("offset count must match frame count")
+        if not self.offsets_ms or self.offsets_ms[0] != 0:
+            raise ValueError("first frame offset must be zero")
+        if any(offset < 0 for offset in self.offsets_ms):
+            raise ValueError("frame offsets cannot be negative")
+        if any(a >= b for a, b in zip(self.offsets_ms, self.offsets_ms[1:])):
+            raise ValueError("frame offsets must be strictly increasing")
+        if self.ended_at < self.started_at:
+            raise ValueError("segment end must not precede its start")
+        elapsed_ms = int((self.ended_at - self.started_at).total_seconds() * 1000)
+        if self.offsets_ms[-1] > elapsed_ms:
+            raise ValueError("frame offset cannot exceed segment duration")
+        return self
+
+
+class ScreenshotSegmentGrant(_Wire):
     upload_url: str
     storage_key: str
     expires_at: AwareDatetime

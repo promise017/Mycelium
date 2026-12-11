@@ -30,6 +30,7 @@ logs/
 
 # --- Node / dashboard ---
 node_modules/
+/frontend/ui.css
 dashboard/dist/
 .vite/
 
